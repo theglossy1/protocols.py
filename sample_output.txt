@@ -1,0 +1,8 @@
+Protocol    IP Address         Port  Address Family     PID  Process Name
+----------  ---------------  ------  --------------  ------  ------------
+TCP         *                    22  *               224441  sshd
+TCP         192.168.1.244        53  4               212762  named
+UDP         192.168.1.244        67  4               239726  kea-dhcp4
+UDP         2001:db8::d2f3      123  6               170419  ntpd
+TCP         *                  3128  *               170874  squid
+TCP         *                 10000  *               170715  perl

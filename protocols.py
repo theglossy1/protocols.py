@@ -3,16 +3,13 @@
 import sys
 import platform
 
-# Check if running on Linux
 if platform.system() != 'Linux':
-    print(f"Error: This script requires Linux because it makes use of lsof and /proc. Sorry.")
+    print(f"This script requires Linux.")
     sys.exit(1)
 
-# Check Python version requirement (3.6+ for f-strings)
 if sys.version_info < (3, 6):
-    print(f"Error: This script requires Python 3.6 or higher.")
+    print(f"This script requires Python 3.6 or higher.")
     print(f"You are currently running Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")
-    print("Please upgrade your Python version or use a compatible Python interpreter.")
     sys.exit(1)
 
 import argparse
@@ -23,6 +20,7 @@ import re
 import subprocess
 
 def is_valid_ip(input):
+    """Check if the input string is a valid IP address (IPv4 or IPv6)."""
     try:
         ipaddress.ip_address(input)
         return True
@@ -54,6 +52,7 @@ def listeners(lsof_result, include_local=False):
         if include_local == False and (bind_ip == '::1' or bind_ip.startswith('127.')):
             continue
 
+        # Violates the DRY principle, but c'est la vie
         if parts[7] == 'TCP':
             if len(parts) > 9 and 'LISTEN' in parts[9]:
                 binding = f"tcp/{parts[8]}"
@@ -81,9 +80,8 @@ def listeners(lsof_result, include_local=False):
                 proc_set.add(pid)
                 listener_dict[binding]['pid'] = pid
 
-    #return listener_dict
-
     for pid in proc_set:
+        # Not particularly efficient, but good enough
         process_name = subprocess.run(['readlink', '-f', f"/proc/{pid}/exe"], capture_output=True, text=True).stdout.strip()
         for binding in listener_dict:
             if listener_dict[binding]['pid'] == pid:
@@ -92,6 +90,8 @@ def listeners(lsof_result, include_local=False):
     return listener_dict
 
 def established():
+    """Will find established connections and output them (not yet implemented)."""
+    # TODO: This whole thing
     ip_br_a_result = subprocess.run(
         ['ip', '-br', 'a'],
         capture_output=True,
@@ -114,7 +114,12 @@ def multi_sort_key(item):
     binding, info = item
     key_values = []
     for field in sort_fields:
-        if field == 'address_family':
+        if field == 'ip_address':
+            if isinstance(info['ip'], ipaddress.IPv4Address) or isinstance(info['ip'], ipaddress.IPv6Address):
+                key_values.append(ipaddress.get_mixed_type_key(info['ip']))
+            else:
+                key_values.append((0, ''))
+        elif field == 'address_family':
             # Sort order: '*', '4', '6' 
             if info['address_family'] == '*':
                 key_values.append(0)
@@ -129,7 +134,7 @@ def multi_sort_key(item):
         else:
             key_values.append(info[field])
     return tuple(key_values)
-    
+
 if __name__ == "__main__":
     import sys
 
@@ -147,9 +152,9 @@ if __name__ == "__main__":
             exit(1)
 
     parser = argparse.ArgumentParser(description="List network listeners with sorting options.")
-    
+
     parser.add_argument("-s","--sort", action="store", dest="sort_type", 
-                       help="Sort output by comma-separated fields. Available fields: address_family, port, pid, proto, process_name. Default is 'port,proto'. Example: --sort=process_name,port",
+                       help="Sort output by comma-separated fields. Available fields: ip_address, port, pid, proto, process_name. Default is 'port,proto'. Example: --sort=process_name,port",
                        default="port,proto")
     parser.add_argument("-r","--reverse", action="store_true", dest="reverse_sort", 
                        help="Reverse the sort order.",
@@ -168,27 +173,27 @@ if __name__ == "__main__":
                        default=False)
 
     args = parser.parse_args()
-    
+
     # If non-root user requested help and confirmed, exit after showing help
     if os.getuid() != 0 and ('-h' in sys.argv):
         exit(0)
-    
+
     # Parse sort fields
     sort_fields = [field.strip() for field in args.sort_type.split(',')]
-    valid_fields = ['address_family', 'port', 'pid', 'proto', 'process_name', 'ip_address']
-    
+    valid_fields = ['ip_address', 'port', 'pid', 'proto', 'process_name', 'address_family']
+
     # Validate sort fields
     for field in sort_fields:
         if field not in valid_fields:
             print(f"Error: '{field}' is not a valid sort field. Valid fields are: {', '.join(valid_fields)}")
             exit(1)
-    
+
     # Validate format type
     valid_formats = ['table', 'csv', 'json']
     if args.format_type not in valid_formats:
         print(f"Error: '{args.format_type}' is not a valid format. Valid formats are: {', '.join(valid_formats)}")
         exit(1)
-    
+
     if args.format_type == 'table':
         try:
             from tabulate import tabulate
@@ -197,9 +202,6 @@ if __name__ == "__main__":
             print("Install it with: pip install tabulate")
             exit(1)
 
-    #     print(f"Sorting by: {', '.join(sort_fields)} ", end='')
-    #     print("(descending)" if args.reverse_sort else "(ascending)")
-    
     lsof_result = subprocess.run(
         ['lsof', '-iTCP', '-iUDP', '-nP'],
         capture_output=True,
@@ -215,14 +217,14 @@ if __name__ == "__main__":
         # Prepare data for table format
         headers = ['Protocol', 'IP Address', 'Port', 'Address Family', 'PID', 'Process Name']
         table_data = []
-        
+
         for binding, info in sorted_items:
             ip_str = str(info['ip']) if info['ip'] != '*' else '*'
             if args.full_path:
                 process_name = info['process_name'] if info['process_name'] else 'N/A'
             else:
                 process_name = os.path.basename(info['process_name']) if info['process_name'] else 'N/A'
-            
+
             table_data.append([
                 info['proto'].upper(),
                 ip_str,
@@ -238,7 +240,6 @@ if __name__ == "__main__":
             print(tabulate(table_data, headers=headers, tablefmt='table'))
 
     elif args.format_type == 'csv':
-        # CSV format output
         print("protocol,ip_address,port,address_family,pid,process_name")
         for binding, info in sorted_items:
             ip_str = str(info['ip']) if info['ip'] != '*' else '*'
@@ -247,9 +248,8 @@ if __name__ == "__main__":
             else:
                 process_name = os.path.basename(info['process_name']) if info['process_name'] else 'N/A'
             print(f"{info['proto']},{ip_str},{info['port']},{info['address_family']},{info['pid']},{process_name}")
-    
+
     elif args.format_type == 'json':
-        # JSON format output
         json_data = []
         for binding, info in sorted_items:
             # Convert IP address objects to strings for JSON serialization
@@ -261,6 +261,5 @@ if __name__ == "__main__":
             else:
                 info_copy['process_name'] = os.path.basename(info_copy['process_name']) if info_copy['process_name'] else 'N/A'
             json_data.append(info_copy)
-        
-        print(json.dumps(json_data, indent=2))
 
+        print(json.dumps(json_data, indent=2))
